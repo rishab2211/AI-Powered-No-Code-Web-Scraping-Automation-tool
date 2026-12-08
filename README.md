@@ -1,129 +1,106 @@
-# 🚀 FlowCraft — AI-Powered No-Code Web Scraping Automation Tool
+# FlowCraft
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Next.js](https://img.shields.io/badge/Next.js-15-black?logo=next.js)](https://nextjs.org/)
-[![React Flow](https://img.shields.io/badge/Workflow-React_Flow-FF0072?logo=react)](https://reactflow.dev/)
-[![Gemini AI](https://img.shields.io/badge/AI-Google_Gemini_1.5-8E75B2?logo=google-gemini)](https://ai.google.dev/)
-[![Prisma](https://img.shields.io/badge/ORM-Prisma-2D3748?logo=prisma)](https://prisma.io/)
+Visual, no-code web scraping and browser automation platform powered by Next.js, Puppeteer, PostgreSQL (`pg-boss`), and Google Gemini.
 
-**FlowCraft** is an intelligent, visual web automation and scraping platform. It enables engineers, analysts, and teams to build resilient browser automation workflows using an intuitive drag-and-drop node graph canvas—paired with **Google Gemini AI** to dynamically parse, understand, and extract unstructured web data without brittle CSS/XPath selectors.
+![Workflow editor demo](public/demo-assets/demo-ai-webscrapper.gif)
 
----
+> **Demo account:** not deployed yet. Locally, use the **Try Demo Account** button on `/sign-in` to explore starter templates (`books.toscrape.com`, `quotes.toscrape.com`) with a daily credit cap and domain allowlist.
 
-## 🖼️ Visual Demo
+## What It Does
 
-<div align="center">
-  <img src="public/demo-assets/demo-ai-webscrapper.gif" alt="FlowCraft Demo" width="100%" />
-</div>
+- **Visual DAG Workflow Builder**: Drag and connect browser, DOM/Cheerio, JSON, AI extraction (`@google/genai`), and webhook delivery nodes on a React Flow canvas.
+- **Durable Background Worker**: Next.js creates the execution and enqueues a job; a separate Node worker (`pg-boss` on PostgreSQL) executes headless Chromium runs with concurrency limits, per-step/per-run timeouts, and crash recovery.
+- **Built-in Cron Scheduler**: The worker atomically claims due published workflows (`FOR UPDATE SKIP LOCKED`) and enqueues them without self-calling HTTP loops.
+- **SSRF & Security Controls**: Blocks private, loopback, and cloud metadata IPs (including DNS resolution, HTTP redirects, and Puppeteer subresources), encrypts user credentials with AES-256-CBC, and enforces ownership checks on all queries.
+- **Credits Ledger & INR Billing**: Append-only `CreditTransaction` ledger updated atomically with `UserBalance`; supports Razorpay test mode and an opt-in mock payment provider (`ENABLE_MOCK_PAYMENTS=true`) with signature-verified, idempotent webhooks.
 
----
+## Architecture
 
-## ✨ Key Highlights
+```
++------------------+       enqueue job        +-------------------+
+|   Next.js Web    | -----------------------> |   PostgreSQL      |
+|  (App + Actions) |                          | (Prisma + pg-boss)|
++------------------+                          +-------------------+
+         ^                                              ^
+         | poll status / logs                           | claim jobs &
+         |                                              | due schedules
++------------------+                          +-------------------+
+|  Browser Client  |                          |  Worker Process   |
+|  (React Flow UI) |                          | (Puppeteer + AI)  |
++------------------+                          +-------------------+
+```
 
-- **Visual DAG Workflow Builder:** Design complex scraping logic with drag-and-drop nodes powered by `@xyflow/react`.
-- **AI-Enhanced Extraction:** Harness Google Gemini 1.5 LLM reasoning to extract structured JSON from raw HTML, immune to website layout changes.
-- **Headless Browser Execution:** Automated page navigation, typing, clicking, waiting, and scrolling via Puppeteer.
-- **Scheduled Cron Triggers:** Publish workflows and automate recurring execution with cron-parser scheduling and telemetry logs.
-- **Enterprise-Grade Security:** Encrypt sensitive third-party API keys and credentials with AES-256-CBC at rest.
-- **Modular Data Delivery:** Stream extracted data directly to custom webhook endpoints or export as structured JSON.
-
----
-
-## 🛠️ Technology Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend & UI** | Next.js 15 (App Router), React 18, Tailwind CSS, Radix UI, Lucide Icons, Framer Motion |
-| **Workflow Canvas** | React Flow (`@xyflow/react`), TanStack React Query |
-| **Automation Engine** | Puppeteer (Headless Chrome), Cheerio |
-| **AI Integration** | Google Generative AI SDK (`@google/generative-ai` / Gemini 1.5 Flash) |
-| **Database & ORM** | SQLite (Default for zero-config local run) / PostgreSQL / MySQL via Prisma ORM |
-| **Authentication** | Custom stateless JWT with signed HTTP-only cookies (`jose`, `bcryptjs`) |
-| **Scheduling** | `cron-parser`, `cronstrue` |
-
----
-
-## 🚀 Quick Start Guide
-
-Follow these steps to set up and run FlowCraft on your local machine for development.
+## Setup
 
 ### Prerequisites
+- Node.js 22 LTS (see `.nvmrc`)
+- Docker & Docker Compose (for PostgreSQL and containerized deployment)
 
-- **Node.js:** `v18.x` or later (tested on Node v20+)
-- **npm:** `v9.x` or later
-- **Git:** Version control system
+### Quick Start (Docker Compose)
 
-### Installation & Setup
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/rishab2211/AI-Powered-No-Code-Web-Scraping-Automation-tool.git
-   cd AI-Powered-No-Code-Web-Scraping-Automation-tool
-   ```
-
-2. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-
-3. **Configure environment variables:**
-   Copy the example environment template:
+1. Copy `.env.example` to `.env`, then fill in the empty values. `openssl rand -hex 32` works for `JWT_SECRET`, `ENCRYPTION_SECRET_KEY` and `API_SECRET`; use `openssl rand -hex 16` for `POSTGRES_PASSWORD`:
    ```bash
    cp .env.example .env
    ```
-   Generate secure secrets for JWT and encryption:
-   ```env
-   NEXT_PUBLIC_APP_URL="http://localhost:3000"
-   DATABASE_URL="file:./dev.db"
-   JWT_SECRET="your_custom_jwt_secret_key_minimum_32_characters"
-   ENCRYPTION_SECRET_KEY="your_32_byte_aes_encryption_key_here"
-   API_SECRET="your_internal_api_secret_key_here"
-   GEMINI_API_KEY="your_google_gemini_api_key_here"
-   ```
-
-4. **Initialize database schema:**
-   Push the Prisma schema to create the local SQLite database:
+2. Start PostgreSQL, run migrations, and launch the web + worker services:
    ```bash
-   npx prisma db push
+   docker compose up --build
    ```
+3. Open `http://localhost:3000`.
 
-5. **Start local development server:**
-   ```bash
-   npm run dev
-   ```
-   Open [http://localhost:3000](http://localhost:3000) in your browser.
+### Local Development
 
----
+```bash
+# in .env, put POSTGRES_PASSWORD into DATABASE_URL as well
+npm ci
+docker compose up -d postgres
+npx prisma generate
+npx prisma migrate deploy
+npm run dev       # web server on :3000
+npm run worker    # background worker, in a second terminal
+```
 
-## ⚙️ Core Architecture & Functionality
+### Verification Commands
 
-### 1. Visual Drag-and-Drop Node Canvas
-Choreograph execution graphs with specialized node types:
-- **Browser Nodes:** `Launch Browser`, `Navigate to URL`, `Scroll Page`.
-- **Interaction Nodes:** `Click Element`, `Fill Input`, `Wait for Element`.
-- **Extraction Nodes:** `Page to HTML`, `Extract Text via Selector`, `Extract Data with AI (Gemini)`.
-- **Delivery Nodes:** `Deliver via Webhook`, `JSON Storage`.
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
 
-### 2. High-Level Architecture
-<div align="center">
-  <img src="public/demo-assets/high-level-architecture.png" alt="Architecture Diagram" width="100%" />
-</div>
+The database tests are skipped unless `TEST_DATABASE_URL` points to a disposable PostgreSQL database whose name ends in `_test` (they delete its data). CI runs them.
 
----
+```bash
+docker compose exec postgres createdb -U flowcraft flowcraft_test
+export TEST_DATABASE_URL="postgresql://flowcraft:<password>@localhost:5432/flowcraft_test"
+DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy
+npm test
+```
 
-## 🔒 Security & Credential Management
+More detail: [docs/architecture.md](docs/architecture.md).
 
-- All sensitive credentials (such as external Gemini API keys and basic auth passwords) are encrypted using AES-256-CBC with unique initialization vectors before writing to the database.
-- Route handlers enforce strict JWT validation and ownership checks so users can only view, edit, and trigger their own automation pipelines.
+## Three Design Decisions & Tradeoffs
 
----
+1. **`pg-boss` on PostgreSQL instead of Redis + BullMQ**
+   - *Why*: Eliminates an extra stateful service (Redis) on a single-VM deployment and lets workflow creation and job enqueueing share PostgreSQL.
+   - *Tradeoff*: Lower raw throughput than Redis for tens of thousands of jobs/sec, which is acceptable for browser-bound scraping workloads.
+2. **Kahn's Topological Sort (DAG) with Server-Side Validation**
+   - *Why*: Rejects cycles and missing inputs on both the canvas and the server (`UpdateWorkflow`, `PublishWorkflow`, `RunWorkflow`), preventing infinite loops or malformed runs.
+   - *Tradeoff*: Loops/pagination must be modeled explicitly rather than via cyclic graph edges.
+3. **No Automatic Credit Refunds on Failed Steps**
+   - *Why*: Credits are debited atomically per step immediately before execution. Once a step starts, browser/network/AI costs are incurred, so failed steps are not refunded; subsequent steps after a failure are never started or debited.
+   - *Tradeoff*: Users pay for the step that failed (e.g., bad selector), keeping accounting simple and preventing abuse of intentionally failing runs.
 
-## 📖 Comprehensive Documentation
+## Known Limits
 
-For exhaustive architecture specifications, database schemas, API references, operational runbooks, and design decisions (ADR), refer to [`DOCUMENTATION.md`](DOCUMENTATION.md).
+- **Single-VM Worker Scaling**: Browser scraping is memory-intensive; `WORKER_CONCURRENCY` defaults to `2` to stay within small VM RAM limits.
+- **Anti-Bot / CAPTCHA Sites**: FlowCraft uses standard headless Chromium and does not bypass Cloudflare/CAPTCHAs.
+- **At-most-once runs**: A run interrupted by a crash is marked failed and is not retried.
+- **SSRF protection is not complete**: Addresses are checked before the request, so DNS rebinding is possible, and popups and WebSockets are not intercepted. Firewall the worker from internal services.
+- **Rate limits are in memory** and trust `X-Forwarded-For`, so run one web instance behind a proxy that sets it.
+- **No Cyclic Loops**: Workflows must be Directed Acyclic Graphs (DAGs).
 
----
+## License
 
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)
