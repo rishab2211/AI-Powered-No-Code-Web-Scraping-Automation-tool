@@ -4,13 +4,11 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LockKeyholeIcon, ShieldIcon } from "lucide-react";
 import React, { Suspense } from "react";
-import CreateCredentialsDialouge from "./_components/CreateCredentialsDialouge";
+import CreateCredentialsDialog from "./_components/CreateCredentialsDialog";
 import { formatDistanceToNow } from "date-fns";
-import DeleteCredentialDialog from "./_components/DeleteCredentialDialouge";
+import DeleteCredentialDialog from "./_components/DeleteCredentialDialog";
 
-type Props = {};
-
-const CredentialsPage = (props: Props) => {
+const CredentialsPage = () => {
   return (
     <div className="flex flex-1 flex-col h-full">
       <div className=" flex justify-between items-center">
@@ -20,7 +18,7 @@ const CredentialsPage = (props: Props) => {
             Manage your credentials
           </p>
         </div>
-        <CreateCredentialsDialouge />
+        <CreateCredentialsDialog />
       </div>
 
       <div className="h-full py-6 space-y-8 ">

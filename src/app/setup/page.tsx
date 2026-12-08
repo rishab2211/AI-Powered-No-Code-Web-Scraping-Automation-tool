@@ -1,8 +1,6 @@
 import { SetupUser } from "@/actions/billing/setupUser";
 
-type Props = {};
-
-const SetupPage = async (props: Props) => {
+const SetupPage = async () => {
   
   return await SetupUser();
 };

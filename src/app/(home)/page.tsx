@@ -11,7 +11,7 @@ import {
   ChevronRight,
   Play,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CreditsPack } from "@/app/types/billing";
 
 export default function HomePage() {
   return (
@@ -184,12 +184,12 @@ export default function HomePage() {
                 </div>
                 <h3 className="text-xl font-bold mb-2">Visual Web Scraping</h3>
                 <p className="text-zinc-400 text-sm leading-relaxed max-w-sm">
-                  Point and click your way to powerful scrapers. The node-based canvas lets you chain browser actions — no CSS selectors to memorize, no Puppeteer boilerplate to write.
+                  Build scrapers by connecting nodes. The canvas chains browser actions together, with no Puppeteer boilerplate to write.
                 </p>
               </div>
               <div className="flex items-center gap-2 text-xs text-zinc-600">
                 <Play className="size-3" />
-                Works with any website
+                Runs a real headless browser
               </div>
             </div>
 
@@ -211,7 +211,7 @@ export default function HomePage() {
               </div>
               <div>
                 <h3 className="font-bold text-base mb-1">AI-Powered Extraction</h3>
-                <p className="text-zinc-400 text-xs leading-relaxed">Gemini understands messy HTML so you don't have to write brittle selectors.</p>
+                <p className="text-zinc-400 text-xs leading-relaxed">Gemini understands messy HTML so you don&apos;t have to write brittle selectors.</p>
               </div>
             </div>
 
@@ -223,11 +223,11 @@ export default function HomePage() {
                 </div>
                 <h3 className="text-lg font-bold mb-2">Encrypted Credentials</h3>
                 <p className="text-zinc-400 text-sm leading-relaxed">
-                  Store API keys and passwords with AES-256 encryption. Reference them by name inside any workflow step.
+                  Store your Gemini API key with AES-256 encryption and select it by name in the AI extraction step.
                 </p>
               </div>
               <div className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 font-mono text-xs text-zinc-500">
-                <span className="text-amber-400">$</span> {"{{credentials.OPENAI_KEY}}"}
+                <span className="text-amber-400">Credential:</span> my-gemini-key
               </div>
             </div>
 
@@ -329,7 +329,7 @@ export default function HomePage() {
                 <span className="text-zinc-500">No subscriptions.</span>
               </h2>
               <p className="text-zinc-400 text-sm leading-relaxed">
-                You start with 250 free credits. Buy more when you need them. Credits don't expire.
+                You start with 250 free credits. Buy more when you need them. Credits don&apos;t expire. Payments run in test mode.
               </p>
             </div>
 
@@ -337,9 +337,13 @@ export default function HomePage() {
             <div className="lg:col-span-2 space-y-3">
               {[
                 { credits: "250", price: "Free", desc: "New accounts start here", highlight: false },
-                { credits: "1,000", price: "$9", desc: "For individuals automating personal workflows", highlight: false },
-                { credits: "5,000", price: "$29", desc: "For small teams and recurring data jobs", highlight: true },
-                { credits: "15,000", price: "$79", desc: "For agencies and high-volume scraping pipelines", highlight: false },
+                // Same source as checkout, so the two cannot drift apart.
+                ...CreditsPack.map((pack) => ({
+                  credits: (pack.credits + (pack.bonus || 0)).toLocaleString("en-IN"),
+                  price: `₹${(pack.price / 100).toLocaleString("en-IN")}`,
+                  desc: pack.name,
+                  highlight: Boolean(pack.popular),
+                })),
               ].map((p, i) => (
                 <div
                   key={i}

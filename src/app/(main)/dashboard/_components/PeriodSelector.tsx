@@ -22,7 +22,6 @@ const PeriodSelector = ({ periods, selectedPeriod }: Props) => {
 
   const setPeriod = (value: string) => {
     // value is something like : 2-2025
-    console.log("VALUE: ", value);
 
     // storing month and year by spliting the string from "-"
     const [month, year] = value.split("-");
