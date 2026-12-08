@@ -3,10 +3,18 @@
 import { CustomNode } from "@/app/types/appNode";
 import { ExecutionPhaseStatus, WorkflowExecutionPlan, WorkflowExecutionStatus, WorkflowExecutionTrigger, WorkflowStatus } from "@/app/types/Workflows";
 import prisma from "@/lib/prisma";
-import { ExecuteWorkflow } from "@/lib/workflow/executeWorkflow";
+import { enqueueWorkflowExecution } from "@/lib/queue/boss";
 import { FlowToExecutionPlan } from "@/lib/workflow/FlowToExecutionPlan";
 import { TaskRegistry } from "@/lib/workflow/task/Registry";
 import { getServerSession } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { parseWorkflowDefinition } from "@/schema/workflow";
+import {
+    assertDemoWorkflowTargetsAllowed,
+    getDemoDailyCreditCap,
+} from "@/lib/demo";
+import { CreditTransactionType } from "@prisma/client";
+import { Edge } from "@xyflow/react";
 import { redirect } from "next/navigation";
 
 export async function RunWorkflow(form: {
@@ -19,6 +27,11 @@ export async function RunWorkflow(form: {
         throw new Error("unauthenticated");
     }
     const userId = session.userId;
+
+    const rate = checkRateLimit(`run:${userId}`, 10, 60 * 1000);
+    if (!rate.allowed) {
+        throw new Error(`Rate limit exceeded. Try again in ${rate.retryAfterSeconds}s.`);
+    }
 
 
 
@@ -58,11 +71,8 @@ export async function RunWorkflow(form: {
             throw new Error("flow definition is not defined");
         }
 
-        const flow = JSON.parse(flowDefinition);
-        if (!flow || !Array.isArray(flow.nodes) || !Array.isArray(flow.edges)) {
-            throw new Error("Invalid flow structure");
-        }
-        const result = FlowToExecutionPlan(flow.nodes as CustomNode[], flow.edges);
+        const flow = parseWorkflowDefinition(flowDefinition);
+        const result = FlowToExecutionPlan(flow.nodes as unknown as CustomNode[], flow.edges as unknown as Edge[]);
 
         if (result.error) {
             throw new Error("Flow definition not valid");
@@ -74,6 +84,30 @@ export async function RunWorkflow(form: {
 
         executionPlan = result.executionPlan;
 
+    }
+
+    const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { isDemo: true },
+    });
+
+    if (user?.isDemo && workflowDefinition) {
+        const parsedDef = parseWorkflowDefinition(workflowDefinition);
+        assertDemoWorkflowTargetsAllowed(parsedDef);
+
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const spent = await prisma.creditTransaction.aggregate({
+            where: {
+                userId,
+                type: CreditTransactionType.EXECUTION_DEBIT,
+                createdAt: { gte: since },
+            },
+            _sum: { amount: true },
+        });
+        const spentToday = Math.abs(spent._sum.amount ?? 0);
+        if (spentToday >= getDemoDailyCreditCap()) {
+            throw new Error("Demo daily credit limit reached. Sign up for a free account to continue.");
+        }
     }
 
 
@@ -112,7 +146,7 @@ export async function RunWorkflow(form: {
         throw new Error("Workflow execution not created");
     }
 
-    ExecuteWorkflow(execution.id); // run this on background
+    await enqueueWorkflowExecution(execution.id);
 
     redirect(`/workflow/runs/${workflowId}/${execution.id}`)
 
