@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flowcraft
+          POSTGRES_PASSWORD: flowcraft
+          POSTGRES_DB: flowcraft_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://flowcraft:flowcraft@localhost:5432/flowcraft_test
+      JWT_SECRET: ci-jwt-secret-key-at-least-32-characters-long
+      ENCRYPTION_SECRET_KEY: 9f2c4a7e1b8d3056c4e9a1f7b2d8603e5a4c9b1d7e2f8a06c3b5d9e1f4a7c2b8
+      API_SECRET: ci-internal-api-secret-key
+      TEST_DATABASE_URL: postgresql://flowcraft:flowcraft@localhost:5432/flowcraft_test
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t flowcraft:ci .
