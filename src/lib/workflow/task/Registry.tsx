@@ -3,7 +3,7 @@ import { PageToHtmlTask } from "./PageToHtml";
 import { ExtractTextFromElement } from "./ExtractTextFromElement";
 import { TaskType } from "@/app/types/tasks";
 import { WorkflowTask } from "@/app/types/Workflows";
-import { FillInputTask } from "./FillInout";
+import { FillInputTask } from "./FillInput";
 import { ClickElementTask } from "./ClickElement";
 import { WaitForElementTask } from "./WaitForElementTask";
 import { DeliverViaWebhook } from "./DeliverViaWebhook";

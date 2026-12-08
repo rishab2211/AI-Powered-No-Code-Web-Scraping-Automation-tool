@@ -4,7 +4,7 @@ import { PageToHtmlExecutor } from "./PageToHtmlExecutor"
 import { ExecutionEnvironment } from "@/app/types/executor";
 import { WorkflowTask } from "@/app/types/Workflows";
 import { ExtractTextFromElementExecutor } from "./ExtractTextFromElementExecutor";
-import { FillInputTask } from "../task/FillInout";
+import { FillInputTask } from "../task/FillInput";
 import { FillInputExecutor } from "./FillInputExecutor";
 import { ClickElementExecutor } from "./ClickElementExecutor";
 import { WaitForElementExecutor } from "./WaitForElementExecutor";

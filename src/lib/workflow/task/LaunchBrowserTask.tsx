@@ -4,7 +4,7 @@ import { GlobeIcon, LucideProps } from "lucide-react";
 
 export const LaunchBrowserTask = {
   type: TaskType.LAUNCH_BROWSER,
-  label: "Lanuch Browser",
+  label: "Launch Browser",
   icon: (props: LucideProps) => (
     <GlobeIcon className=" stroke-blue-400 " {...props} />
   ),

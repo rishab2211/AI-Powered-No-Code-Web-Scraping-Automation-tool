@@ -17,6 +17,9 @@ const useExecutionPlan = () => {
       case FlowToExecutionPlanValidationError.NO_ENTRY_POINT:
         toast.error("No entry point found");
         break;
+      case FlowToExecutionPlanValidationError.CYCLE_DETECTED:
+        toast.error("Workflow contains a cycle. Remove circular edges to proceed.");
+        break;
       case FlowToExecutionPlanValidationError.INVALID_INPUTS:
         setInvalidInputs(error.invalidElements)
         toast.error("Not all input values are set, Please set inputs to proceed");

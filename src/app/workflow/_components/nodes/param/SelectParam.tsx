@@ -19,10 +19,6 @@ type OptionType = {
 const SelectParam = ({ param, updateNodeParamValue, value }: ParamProps) => {
   const id = useId();
 
-  useEffect(() => {
-    console.log("PARAM :", JSON.stringify(param.options));
-  }, []);
-
   return (
     <div className="flex flex-col gap-1 w-full">
       <Label htmlFor={id} className="text-xs flex">

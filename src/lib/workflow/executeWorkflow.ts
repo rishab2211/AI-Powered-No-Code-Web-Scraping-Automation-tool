@@ -1,8 +1,7 @@
-import "server-only";
 import prisma from "../prisma";
 import { revalidatePath } from "next/cache";
 import { ExecutionPhaseStatus, WorkflowExecutionStatus } from "@/app/types/Workflows";
-import { waitFor } from "../helper";
+import { deductCredits } from "@/lib/credits";
 import { ExecutionPhase } from "@prisma/client";
 import { CustomNode } from "@/app/types/appNode";
 import { TaskRegistry } from "./task/Registry";
@@ -13,13 +12,44 @@ import { Browser, Page } from "puppeteer";
 import { Edge } from "@xyflow/react";
 import { LogCollector } from "@/app/types/log";
 import { createLogCollector } from "../log";
+import { assertDemoTargetsAllowed, getDemoDailyCreditCap } from "@/lib/demo";
+
+const STEP_TIMEOUT_MS = Number(process.env.STEP_TIMEOUT_MS || 60_000);
+const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS || 5 * 60_000);
+
+// Only pure/read-only steps may be retried on transient failure.
+// Side-effecting steps (clicks, form fills, webhooks, AI calls, navigation) are never retried.
+const SAFE_RETRY_TASKS = new Set<TaskParamType | string>([
+    "PAGE_TO_HTML",
+    "EXTRACT_TEXT_FROM_ELEMENT",
+    "READ_PROPERTY_FROM_JSON",
+    "ADD_PROPERTY_TO_JSON",
+    "WAIT_FOR_ELEMENT",
+    "SCROLL_TO_ELEMENT",
+]);
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout>;
+    return Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        }),
+    ]).finally(() => clearTimeout(timer));
+}
 
 export async function ExecuteWorkflow(executionId: string, nextRunAt?: Date) {
 
 
     const execution = await prisma.workflowExecution.findUnique({
         where: { id: executionId },
-        include: { workflow: true, phases: true },
+        include: {
+            workflow: true,
+            user: { select: { isDemo: true } },
+            phases: {
+                orderBy: { number: "asc" },
+            },
+        },
     });
 
 
@@ -40,8 +70,13 @@ export async function ExecuteWorkflow(executionId: string, nextRunAt?: Date) {
 
 
 
-    // initialize the workflow execution
-    await intializeWorkflowExecution(executionId, execution.workflowId, nextRunAt);
+    // Claim the run. Only one caller can move it out of PENDING, so a duplicate
+    // or late job does nothing.
+    const claimed = await intializeWorkflowExecution(executionId, execution.workflowId, nextRunAt);
+    if (!claimed) {
+        console.warn(`Execution ${executionId} is not PENDING, skipping`);
+        return;
+    }
 
 
 
@@ -55,38 +90,54 @@ export async function ExecuteWorkflow(executionId: string, nextRunAt?: Date) {
     // credits to be consumed
     let creditsConsumed = 0;
     let executionFailed = false;
-    for (const phase of execution.phases) {
-        // execute phase
-        const phaseExecution = await executeWorkflowPhase(phase, environment, edges, execution.userId);
+    const runDeadline = Date.now() + RUN_TIMEOUT_MS;
+    try {
+        for (const phase of execution.phases) {
+            if (Date.now() > runDeadline) {
+                console.error(`Workflow execution ${executionId} exceeded run timeout (${RUN_TIMEOUT_MS}ms)`);
+                executionFailed = true;
+                break;
+            }
+            // execute phase
+            const phaseExecution = await executeWorkflowPhase(phase, environment, edges, execution.userId, execution.user.isDemo);
 
-        creditsConsumed += phaseExecution.creditsConsumed;
-        if (!phaseExecution.success) {
-            executionFailed = true;
-            break;
+            creditsConsumed += phaseExecution.creditsConsumed;
+            if (!phaseExecution.success) {
+                executionFailed = true;
+                break;
+            }
         }
+    } catch (err) {
+        console.error("Unexpected error executing workflow:", err);
+        executionFailed = true;
+    } finally {
+        // finalize execution (always runs so run never stays RUNNING)
+        await finalizeWorkflowExecution(executionId, execution.workflowId, executionFailed, creditsConsumed)
+            .catch((err) => console.error("Failed to finalize workflow execution:", err));
+
+        // Clean up environment (always closes browser)
+        await cleanupEnvironment(environment);
     }
 
-    // finalize execution
-    await finalizeWorkflowExecution(executionId, execution.workflowId, executionFailed, creditsConsumed);
-
-
-    // Clean up environment
-    await cleanupEnvironment(environment);
-
-    revalidatePath("/workflow/runs")
+    try {
+        revalidatePath("/workflow/runs");
+    } catch {
+        // Ignored when running inside standalone worker process
+    }
 }
 
 
 
 async function intializeWorkflowExecution(executionId: string, workflowId: string, nextRunAt?: Date) {
 
-    await prisma.workflowExecution.update({
-        where: { id: executionId },
+    const claim = await prisma.workflowExecution.updateMany({
+        where: { id: executionId, status: WorkflowExecutionStatus.PENDING },
         data: {
             startedAt: new Date(),
             status: WorkflowExecutionStatus.RUNNING,
         }
     });
+    if (claim.count === 0) return false;
 
 
 
@@ -102,8 +153,7 @@ async function intializeWorkflowExecution(executionId: string, workflowId: strin
         },
     }).catch();
 
-
-
+    return true;
 }
 
 
@@ -153,7 +203,7 @@ async function finalizeWorkflowExecution(executionId: string, workflowId: string
 }
 
 
-async function executeWorkflowPhase(phase: ExecutionPhase, environment: Environment, edges: Edge[], userId: string) {
+async function executeWorkflowPhase(phase: ExecutionPhase, environment: Environment, edges: Edge[], userId: string, isDemo: boolean) {
 
     const logCollector = createLogCollector();
 
@@ -175,14 +225,28 @@ async function executeWorkflowPhase(phase: ExecutionPhase, environment: Environm
 
     const creditsRequired = TaskRegistry[node.data.type].credits;
 
-    // decrement  user balance (with required credits)
-    const creditsSuccess = await decrementCredits(userId, creditsRequired, logCollector);
+    // Checked here, after inputs are resolved, so it covers manual and scheduled
+    // runs and URLs that arrive from another node.
+    let targetAllowed = true;
+    if (isDemo) {
+        try {
+            assertDemoTargetsAllowed(node.data.type, environment.phases[node.id].inputs);
+        } catch (err: any) {
+            logCollector.error(err.message);
+            targetAllowed = false;
+        }
+    }
+
+    // decrement user balance atomically with ledger entry
+    const creditsSuccess = targetAllowed && await decrementCredits(
+        userId, creditsRequired, phase.id, logCollector, isDemo ? getDemoDailyCreditCap() : undefined
+    );
     const creditsConsumed = creditsSuccess ? creditsRequired : 0;
 
     let phaseSuccess = false;
     if (creditsSuccess) {
         // Execute phase 
-        phaseSuccess = await executePhase(phase, node, environment, logCollector);
+        phaseSuccess = await executePhase(phase, node, environment, logCollector, userId, isDemo);
     }
 
     const outputs = environment.phases[node.id].outputs;
@@ -222,16 +286,38 @@ async function finalizePhase(phaseId: string, success: boolean, outputs: any, lo
 }
 
 
-async function executePhase(phase: ExecutionPhase, node: CustomNode, environment: Environment, logCollector: LogCollector): Promise<boolean> {
+async function executePhase(phase: ExecutionPhase, node: CustomNode, environment: Environment, logCollector: LogCollector, userId: string, isDemo: boolean): Promise<boolean> {
 
     const runFn = ExecutorRegistry[node.data.type];
     if (!runFn) {
         return false;
     }
 
-    const executionEnvironment: ExecutionEnvironment<any> = createExecutionEnvironment(node, environment, logCollector);
+    const executionEnvironment: ExecutionEnvironment<any> = createExecutionEnvironment(node, environment, logCollector, userId, isDemo);
+    const maxAttempts = SAFE_RETRY_TASKS.has(node.data.type) ? 3 : 1;
 
-    return await runFn(executionEnvironment);
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            const ok = await withTimeout(
+                runFn(executionEnvironment),
+                STEP_TIMEOUT_MS,
+                `Step ${node.data.type}`
+            );
+            if (ok || attempt === maxAttempts) {
+                return ok;
+            }
+        } catch (err: any) {
+            logCollector.error(err?.message || "Step execution failed");
+            if (attempt === maxAttempts) {
+                return false;
+            }
+        }
+        const backoffMs = 500 * Math.pow(2, attempt - 1);
+        logCollector.info(`Retrying safe step ${node.data.type} (attempt ${attempt + 1}/${maxAttempts}) after ${backoffMs}ms`);
+        await new Promise((r) => setTimeout(r, backoffMs));
+    }
+
+    return false;
 }
 
 
@@ -268,7 +354,7 @@ async function setupEnvironmentForPhase(node: CustomNode, environment: Environme
 
 }
 
-function createExecutionEnvironment(node: CustomNode, environment: Environment, logCollector: LogCollector) {
+function createExecutionEnvironment(node: CustomNode, environment: Environment, logCollector: LogCollector, userId: string, isDemo: boolean) {
     return ({
         getInput: (name: string) => environment.phases[node.id]?.inputs[name],
         setOutput: (name: string, value: string) => {
@@ -279,6 +365,8 @@ function createExecutionEnvironment(node: CustomNode, environment: Environment, 
         getPage: () => environment.page,
         setPage: (page: Page) => (environment.page = page),
 
+        userId,
+        isDemo,
         log: logCollector
     })
 }
@@ -293,23 +381,19 @@ async function cleanupEnvironment(environment: Environment) {
 }
 
 
-async function decrementCredits(userId: string, amount: number, logCollector: LogCollector) {
+async function decrementCredits(userId: string, amount: number, phaseId: string, logCollector: LogCollector, dailyCap?: number) {
     try {
-        await prisma.userBalance.update({
-            where: {
-                userId,
-                credits: {
-                    gte: amount
-                }
-            },
-            data: {
-                credits: {
-                    decrement: amount
-                }
-            }
+        const res = await deductCredits({
+            userId,
+            amount,
+            referenceId: phaseId,
+            description: `Execution phase ${phaseId}`,
+            dailyCap,
         });
-
-        return true;
+        if (!res.success) {
+            logCollector.error(res.reason === "daily_cap" ? "demo daily credit limit reached" : "insufficient balance");
+        }
+        return res.success;
     } catch (err: any) {
         console.error("could not deduct credits, reason : ", err.message);
         logCollector.error("insufficient balance");
