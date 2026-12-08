@@ -13,40 +13,99 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { AlertCircle, CheckCircle, Coins, CreditCard, Sparkles, Zap } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle,
+  Coins,
+  CreditCard,
+  Zap,
+} from "lucide-react";
+import React, { useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PurchaseCredits } from "@/actions/billing/purchaseCredits";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
-export const CreditsPurchase: React.FC = () => {
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+    };
+  }
+}
+
+export const CreditsPurchase: React.FC<{ isMockMode?: boolean }> = ({
+  isMockMode = false,
+}) => {
+  const router = useRouter();
   const [selectedPack, setSelectedPack] = useState<PackId>(PackId.MEDIUM);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("success") === "true") {
-        setSuccess(true);
-        toast.success("Payment successful! Your credits have been updated.");
+  const loadRazorpayScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (window.Razorpay) {
+        resolve(true);
+        return;
       }
-    }
-  }, []);
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
 
   const handlePurchase = async () => {
     setIsLoading(true);
     setError(null);
+    setSuccess(null);
 
     try {
-      await PurchaseCredits(selectedPack);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Payment processing failed";
-      // Next.js redirect in server actions throws NEXT_REDIRECT which is expected
-      if (msg.includes("NEXT_REDIRECT")) {
+      const order = await PurchaseCredits(selectedPack);
+
+      if (order.provider === "mock") {
+        const res = await fetch("/api/payments/mock-complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId: order.orderId }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || "Demo payment failed");
+        }
+        setSuccess("Demo payment completed. Your credits have been added.");
+        toast.success("Demo payment completed! Credits added.");
+        router.refresh();
         return;
       }
+
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        throw new Error("Failed to load Razorpay checkout");
+      }
+
+      const rzp = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amountInPaise,
+        currency: order.currency,
+        name: "FlowCraft",
+        description: order.packName,
+        order_id: order.orderId,
+        handler: () => {
+          // Credits are granted by the webhook, which may not have arrived yet.
+          const message =
+            "Payment received. Credits appear once Razorpay confirms it.";
+          setSuccess(message);
+          toast.success(message);
+          router.refresh();
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Payment processing failed";
       setError(msg);
       toast.error(msg);
     } finally {
@@ -59,14 +118,23 @@ export const CreditsPurchase: React.FC = () => {
   return (
     <Card className="border-0 shadow-lg">
       <CardHeader className="pb-6">
-        <CardTitle className="flex items-center gap-3 text-2xl">
-          <div className="p-2 bg-blue-100 rounded-lg">
-            <Coins className="w-6 h-6 text-blue-600" />
-          </div>
-          Purchase Credits
-        </CardTitle>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <CardTitle className="flex items-center gap-3 text-2xl">
+            <div className="p-2 bg-blue-100 rounded-lg">
+              <Coins className="w-6 h-6 text-blue-600" />
+            </div>
+            Purchase Credits
+          </CardTitle>
+          {isMockMode && (
+            <Badge variant="outline" className="border-amber-500 text-amber-700">
+              Demo Payment Mode
+            </Badge>
+          )}
+        </div>
         <CardDescription className="text-base">
-          Choose the credit pack that best fits your workflow requirements. Purchases are processed securely via Stripe.
+          {isMockMode
+            ? "Demo payment mode is enabled. Clicking purchase simulates a verified webhook grant without real charges."
+            : "Choose the credit pack that best fits your workflow requirements. Payments are processed in INR via Razorpay."}
         </CardDescription>
       </CardHeader>
 
@@ -96,12 +164,15 @@ export const CreditsPurchase: React.FC = () => {
 
               <div className="flex-1 space-y-1">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor={pack.id} className="text-lg font-semibold cursor-pointer">
+                  <Label
+                    htmlFor={pack.id}
+                    className="text-lg font-semibold cursor-pointer"
+                  >
                     {pack.name}
                   </Label>
                   <div className="text-right">
                     <div className="text-2xl font-bold text-neutral-900">
-                      ${(pack.price / 100).toFixed(2)}
+                      ₹{(pack.price / 100).toLocaleString("en-IN")}
                     </div>
                     {pack.bonus && pack.bonus > 0 ? (
                       <div className="text-sm text-emerald-600 font-medium">
@@ -114,8 +185,8 @@ export const CreditsPurchase: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <span className="text-neutral-600">{pack.label}</span>
                   <div className="flex items-center gap-2 text-sm text-neutral-500">
-                    <Zap className="w-4 h-4" />
-                    ${((pack.price / 100) / pack.credits).toFixed(4)} per credit
+                    <Zap className="w-4 h-4" />₹
+                    {(pack.price / 100 / pack.credits).toFixed(2)} per credit
                   </div>
                 </div>
               </div>
@@ -123,14 +194,15 @@ export const CreditsPurchase: React.FC = () => {
           ))}
         </RadioGroup>
 
-        {/* Summary Card */}
         {selectedPackData && (
           <div className="bg-neutral-50 rounded-lg p-4 space-y-2">
             <h4 className="font-semibold text-neutral-900">Purchase Summary</h4>
             <div className="space-y-1 text-sm">
               <div className="flex justify-between">
                 <span className="text-neutral-600">Base Credits:</span>
-                <span className="font-medium">{selectedPackData.credits.toLocaleString()}</span>
+                <span className="font-medium">
+                  {selectedPackData.credits.toLocaleString()}
+                </span>
               </div>
               {selectedPackData.bonus && selectedPackData.bonus > 0 ? (
                 <div className="flex justify-between">
@@ -143,20 +215,21 @@ export const CreditsPurchase: React.FC = () => {
               <div className="flex justify-between border-t border-neutral-200 pt-2">
                 <span className="text-neutral-600">Total Credits:</span>
                 <span className="font-bold">
-                  {(selectedPackData.credits + (selectedPackData.bonus || 0)).toLocaleString()}
+                  {(
+                    selectedPackData.credits + (selectedPackData.bonus || 0)
+                  ).toLocaleString()}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-neutral-600">Total Amount:</span>
                 <span className="font-bold text-lg">
-                  ${(selectedPackData.price / 100).toFixed(2)}
+                  ₹{(selectedPackData.price / 100).toLocaleString("en-IN")}
                 </span>
               </div>
             </div>
           </div>
         )}
 
-        {/* Error Display */}
         {error && (
           <Alert className="border-red-200 bg-red-50">
             <AlertCircle className="w-4 h-4 text-red-600" />
@@ -164,12 +237,11 @@ export const CreditsPurchase: React.FC = () => {
           </Alert>
         )}
 
-        {/* Success Display */}
         {success && (
           <Alert className="border-green-200 bg-green-50">
             <CheckCircle className="w-4 h-4 text-green-600" />
             <AlertDescription className="text-green-800">
-              Payment completed successfully! Your credit balance has been updated.
+              {success}
             </AlertDescription>
           </Alert>
         )}
@@ -184,12 +256,14 @@ export const CreditsPurchase: React.FC = () => {
           {isLoading ? (
             <>
               <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin mr-2" />
-              Redirecting to Stripe...
+              Processing...
             </>
           ) : (
             <>
               <CreditCard className="mr-2" />
-              Purchase {(selectedPackData?.credits ?? 0).toLocaleString()} Credits
+              {isMockMode
+                ? `Demo Purchase ${(selectedPackData?.credits ?? 0).toLocaleString()} Credits`
+                : `Purchase ${(selectedPackData?.credits ?? 0).toLocaleString()} Credits`}
             </>
           )}
         </Button>

@@ -21,6 +21,25 @@ type LoginForm = z.infer<typeof loginSchema>;
 export default function SignInPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  async function handleDemoLogin() {
+    setDemoLoading(true);
+    try {
+      const res = await fetch("/api/auth/demo", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || "Demo login failed");
+        return;
+      }
+      router.push("/workflows");
+      router.refresh();
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      setDemoLoading(false);
+    }
+  }
 
   const {
     register,
@@ -99,7 +118,7 @@ export default function SignInPage() {
           )}
         </div>
 
-        <Button type="submit" className="w-full" disabled={loading}>
+        <Button type="submit" className="w-full" disabled={loading || demoLoading}>
           {loading ? (
             <>
               <Loader2Icon className="size-4 animate-spin mr-2" />
@@ -107,6 +126,23 @@ export default function SignInPage() {
             </>
           ) : (
             "Sign in"
+          )}
+        </Button>
+
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          disabled={loading || demoLoading}
+          onClick={handleDemoLogin}
+        >
+          {demoLoading ? (
+            <>
+              <Loader2Icon className="size-4 animate-spin mr-2" />
+              Starting demo…
+            </>
+          ) : (
+            "Try Demo Account"
           )}
         </Button>
       </form>

@@ -1,5 +1,7 @@
 import prisma from "@/lib/prisma";
 import { getServerSession } from "@/lib/auth";
+import { grantCredits } from "@/lib/credits";
+import { CreditTransactionType } from "@prisma/client";
 import { redirect } from "next/navigation";
 
 export async function SetupUser() {
@@ -14,13 +16,12 @@ export async function SetupUser() {
     });
 
     if (!balance) {
-        // Free 250 credits (fallback if somehow not created at registration)
-        await prisma.userBalance.create({
-            data: {
-                userId,
-                credits: 250
-            }
-        })
+        await grantCredits({
+            userId,
+            amount: 250,
+            type: CreditTransactionType.SIGNUP_BONUS,
+            description: "Initial signup bonus",
+        });
     }
 
     redirect("/");

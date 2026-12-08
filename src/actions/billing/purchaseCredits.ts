@@ -2,54 +2,61 @@
 
 import { PackId, getCreditsPack } from "@/app/types/billing";
 import { getServerSession } from "@/lib/auth";
-import { getStripe } from "@/lib/paymentGateway/paymentGateway";
-import { getAppUrl } from "@/lib/helper";
-import { redirect } from "next/navigation";
+import { getPaymentProvider } from "@/lib/payments";
+import prisma from "@/lib/prisma";
+import { PaymentOrderStatus } from "@prisma/client";
 
-export async function PurchaseCredits(packId: PackId) {
-    const session = await getServerSession();
-    if (!session?.userId) {
-        throw new Error("Unauthenticated");
-    }
+export interface PurchaseOrderResponse {
+  provider: "razorpay" | "mock";
+  orderId: string;
+  amountInPaise: number;
+  currency: "INR";
+  keyId?: string;
+  packName: string;
+}
 
-    const pack = getCreditsPack(packId);
-    if (!pack) {
-        throw new Error("Invalid pack selected");
-    }
+export async function PurchaseCredits(
+  packId: PackId
+): Promise<PurchaseOrderResponse> {
+  const session = await getServerSession();
+  if (!session?.userId) {
+    throw new Error("Unauthenticated");
+  }
 
-    if (!process.env.STRIPE_SECRET_KEY) {
-        throw new Error("Stripe secret key is not configured");
-    }
+  const pack = getCreditsPack(packId);
+  if (!pack) {
+    throw new Error("Invalid pack selected");
+  }
 
-    const appUrl = getAppUrl("");
-    const stripe = getStripe();
-    const checkoutSession = await stripe.checkout.sessions.create({
-        mode: "payment",
-        payment_method_types: ["card"],
-        line_items: [
-            {
-                price_data: {
-                    currency: "usd",
-                    product_data: {
-                        name: `FlowCraft - ${pack.name}`,
-                        description: `${pack.label} for workflow automation`,
-                    },
-                    unit_amount: pack.price,
-                },
-                quantity: 1,
-            },
-        ],
-        metadata: {
-            userId: session.userId,
-            packId: pack.id,
-        },
-        success_url: `${appUrl}/billing?success=true`,
-        cancel_url: `${appUrl}/billing`,
-    });
+  const provider = getPaymentProvider();
+  const totalCredits = pack.credits + (pack.bonus || 0);
+  const receipt = `fc_${session.userId.slice(-8)}_${Date.now()}`;
 
-    if (!checkoutSession.url) {
-        throw new Error("Failed to generate checkout URL");
-    }
+  const order = await provider.createOrder({
+    userId: session.userId,
+    packId: pack.id,
+    amountInPaise: pack.price,
+    receipt,
+  });
 
-    redirect(checkoutSession.url);
+  await prisma.paymentOrder.create({
+    data: {
+      userId: session.userId,
+      packId: pack.id,
+      provider: order.provider,
+      providerOrderId: order.providerOrderId,
+      amountInPaise: order.amountInPaise,
+      credits: totalCredits,
+      status: PaymentOrderStatus.CREATED,
+    },
+  });
+
+  return {
+    provider: order.provider,
+    orderId: order.providerOrderId,
+    amountInPaise: order.amountInPaise,
+    currency: order.currency,
+    keyId: order.keyId,
+    packName: pack.name,
+  };
 }

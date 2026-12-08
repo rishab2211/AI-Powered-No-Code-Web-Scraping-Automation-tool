@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { CreditsPurchase } from "./_components/CreditsPurchase";
+import { isMockPaymentsEnabled } from "@/lib/payments";
 import { getServerSession } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { redirect } from "next/navigation";
@@ -182,7 +183,7 @@ export default function BillingPage() {
       </Suspense>
 
       {/* Credits Purchase */}
-      <CreditsPurchase />
+      <CreditsPurchase isMockMode={isMockPaymentsEnabled()} />
     </div>
   );
 }
