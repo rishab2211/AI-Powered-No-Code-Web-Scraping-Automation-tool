@@ -39,8 +39,8 @@ export async function DuplicateWorkflow(form: duplicateWorkflowSchemaType) {
     const result = await prisma.workflow.create({
         data: {
             userId,
-            name: data?.name!,
-            description: data?.description,
+            name: data.name,
+            description: data.description,
             status: WorkflowStatus.DRAFT,
             definition: sourceWorkflow.definition,
         },

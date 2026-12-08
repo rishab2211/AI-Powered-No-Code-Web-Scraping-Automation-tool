@@ -1,8 +1,14 @@
 import { timingSafeEqual } from "crypto";
+import { getApiSecret } from "./env";
 
 export function isValidSecret(secret: string): boolean {
-  const API_SECRET = process.env.API_SECRET;
-  if (!API_SECRET || !secret || secret.length !== API_SECRET.length) {
+  let API_SECRET: string;
+  try {
+    API_SECRET = getApiSecret();
+  } catch {
+    return false;
+  }
+  if (!secret || secret.length !== API_SECRET.length) {
     return false;
   }
   try {

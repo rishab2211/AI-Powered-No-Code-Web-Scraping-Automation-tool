@@ -6,6 +6,7 @@ import {
   signToken,
   setSessionCookie,
 } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -14,12 +15,24 @@ const loginSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip") ||
+      "unknown";
+    const rate = checkRateLimit(`login:${ip}`, 10, 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } }
+      );
+    }
+
     const body = await request.json();
     const parsed = loginSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.errors[0].message },
+        { error: parsed.error.issues[0].message },
         { status: 400 }
       );
     }

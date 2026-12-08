@@ -3,7 +3,12 @@ import type { NextRequest } from "next/server";
 import { verifyToken } from "@/lib/jwt";
 
 const PUBLIC_ROUTES = ["/sign-in", "/sign-up", "/"];
-const PUBLIC_PREFIXES = ["/api/auth"];
+const PUBLIC_PREFIXES = [
+  "/api/auth",
+  "/api/workflows/cron",
+  "/api/payments/webhook",
+  "/api/health",
+];
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;

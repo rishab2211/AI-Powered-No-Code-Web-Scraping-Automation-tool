@@ -13,6 +13,11 @@ export const GetCredentialsForUser = async () => {
 
         const credentials = await prisma.credential.findMany({
             where: { userId: userId },
+            select: {
+                id: true,
+                name: true,
+                createdAt: true,
+            },
             orderBy: {
                 name: "asc",
             },

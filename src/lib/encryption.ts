@@ -1,14 +1,11 @@
-import "server-only";
 import crypto from "crypto";
+import { getEncryptionKey } from "./env";
 
 
 const ALG = "aes-256-cbc";
 
 export const symmetricEncrypt = (data: string) => {
-    const key = process.env.ENCRYPTION_SECRET_KEY;
-    if (!key) {
-        throw new Error("Encryption key not found")
-    }
+    const key = getEncryptionKey();
 
     const iv = crypto.randomBytes(16);
 
@@ -23,10 +20,7 @@ export const symmetricEncrypt = (data: string) => {
 
 
 export const symmetricDecrypt = (encrypted: string) => {
-    const key = process.env.ENCRYPTION_SECRET_KEY;
-    if (!key) {
-        throw new Error("Encryption key not found")
-    }
+    const key = getEncryptionKey();
 
     const textParts = encrypted.split(":");
     const iv = Buffer.from(textParts.shift() as string, "hex");

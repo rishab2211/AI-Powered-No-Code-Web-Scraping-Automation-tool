@@ -3,6 +3,7 @@
 import { WorkflowStatus } from "@/app/types/Workflows";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "@/lib/auth";
+import { parseWorkflowDefinition } from "@/schema/workflow";
 
 export async function UpdateWorkflow({ id, definition }: { id: string, definition: string }) {
 
@@ -26,6 +27,8 @@ export async function UpdateWorkflow({ id, definition }: { id: string, definitio
     if (workflow.status !== WorkflowStatus.DRAFT) {
         throw new Error("workflow is not a draft")
     }
+
+    parseWorkflowDefinition(definition);
 
     await prisma.workflow.update({
         data:{

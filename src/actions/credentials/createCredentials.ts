@@ -18,6 +18,15 @@ export const CreateCredential = async (form: createCredentialSchemaType) => {
     }
     const userId = session.userId;
 
+    // The demo account is shared, so one visitor's key would be usable by others.
+    const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { isDemo: true },
+    });
+    if (user?.isDemo) {
+        throw new Error("Credentials are disabled for the demo account");
+    }
+
     // Encrypt value
     const encryptedValue = symmetricEncrypt(data.value);
     

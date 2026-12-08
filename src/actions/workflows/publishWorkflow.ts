@@ -4,6 +4,9 @@ import { CalculateWorkflowCost } from "@/lib/helper";
 import prisma from "@/lib/prisma";
 import { FlowToExecutionPlan } from "@/lib/workflow/FlowToExecutionPlan";
 import { getServerSession } from "@/lib/auth";
+import { parseWorkflowDefinition } from "@/schema/workflow";
+import { CustomNode } from "@/app/types/appNode";
+import { Edge } from "@xyflow/react";
 import { revalidatePath } from "next/cache";
 
 export async function PublishWorkflow({ id, flowDefinition }: { id: string, flowDefinition: string }) {
@@ -29,8 +32,8 @@ export async function PublishWorkflow({ id, flowDefinition }: { id: string, flow
         throw new Error("Workflow is already published");
     }
 
-    const flow = JSON.parse(flowDefinition);
-    const result = FlowToExecutionPlan(flow.nodes, flow.edges);
+    const flow = parseWorkflowDefinition(flowDefinition);
+    const result = FlowToExecutionPlan(flow.nodes as unknown as CustomNode[], flow.edges as unknown as Edge[]);
 
     if (result.error) {
         throw new Error("flow definition not valid");
@@ -40,7 +43,7 @@ export async function PublishWorkflow({ id, flowDefinition }: { id: string, flow
         throw new Error("no execution plan generated");
     }
 
-    const creditCost = CalculateWorkflowCost(flow.nodes);
+    const creditCost = CalculateWorkflowCost(flow.nodes as unknown as CustomNode[]);
 
     await prisma.workflow.update({
         where: {

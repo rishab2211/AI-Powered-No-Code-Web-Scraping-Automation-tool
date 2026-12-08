@@ -1,13 +1,48 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+enum WorkflowStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum WorkflowExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum ExecutionPhaseStatus {
+  CREATED
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum WorkflowExecutionTrigger {
+  MANUAL
+  CRON
+}
+
+enum CreditTransactionType {
+  SIGNUP_BONUS
+  PURCHASE
+  EXECUTION_DEBIT
+  REFUND
+}
+
+enum PaymentOrderStatus {
+  CREATED
+  PAID
+  FAILED
 }
 
 model User {
@@ -15,7 +50,16 @@ model User {
   email     String   @unique
   name      String
   password  String
+  isDemo    Boolean  @default(false)
   createdAt DateTime @default(now())
+
+  workflows          Workflow[]
+  executions         WorkflowExecution[]
+  executionPhases    ExecutionPhase[]
+  balance            UserBalance?
+  credentials        Credential[]
+  creditTransactions CreditTransaction[]
+  paymentOrders      PaymentOrder[]
 }
 
 model Workflow {
@@ -25,14 +69,14 @@ model Workflow {
 
   description String?
   definition  String
-  status      String // DRAFT | PUBLISHED
+  status      WorkflowStatus @default(DRAFT)
 
   executionPlan String?
   creditCost    Int     @default(0)
 
   lastRun       DateTime?
   lastRunId     String?
-  lastRunStatus String?
+  lastRunStatus WorkflowExecutionStatus?
   nextRunAt     DateTime?
 
   cron String?
@@ -40,32 +84,39 @@ model Workflow {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   executions WorkflowExecution[]
 
-  // user cannot have two workflows with same name
   @@unique([name, userId])
+  @@index([userId])
+  @@index([status, nextRunAt])
 }
 
 model WorkflowExecution {
-  id              String           @id @default(cuid())
+  id              String                   @id @default(cuid())
   workflowId      String
   userId          String
-  trigger         String
-  status          String
-  createdAt       DateTime         @default(now())
+  trigger         WorkflowExecutionTrigger
+  status          WorkflowExecutionStatus  @default(PENDING)
+  createdAt       DateTime                 @default(now())
   startedAt       DateTime?
   completedAt     DateTime?
   definition      String?
-  creditsConsumed Int              @default(0)
+  creditsConsumed Int                      @default(0)
   phases          ExecutionPhase[]
 
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([workflowId])
+  @@index([status, startedAt])
 }
 
 model ExecutionPhase {
-  id          String    @id @default(cuid())
+  id          String               @id @default(cuid())
   userId      String
-  status      String
+  status      ExecutionPhaseStatus @default(CREATED)
   number      Int
   node        String
   name        String
@@ -78,8 +129,12 @@ model ExecutionPhase {
 
   workflowExecutionId String
   execution           WorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   logs ExecutionLog[]
+
+  @@index([userId])
+  @@index([workflowExecutionId])
 }
 
 model ExecutionLog {
@@ -90,11 +145,48 @@ model ExecutionLog {
 
   executionPhaseId String
   executionPhase   ExecutionPhase @relation(fields: [executionPhaseId], references: [id], onDelete: Cascade)
+
+  @@index([executionPhaseId])
 }
 
 model UserBalance {
   userId  String @id
   credits Int    @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model CreditTransaction {
+  id          String                @id @default(cuid())
+  userId      String
+  amount      Int
+  balanceAfter Int
+  type        CreditTransactionType
+  referenceId String?
+  description String?
+  createdAt   DateTime              @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model PaymentOrder {
+  id              String             @id @default(cuid())
+  userId          String
+  packId          String
+  provider        String
+  providerOrderId String             @unique
+  providerEventId String?            @unique
+  amountInPaise   Int
+  credits         Int
+  status          PaymentOrderStatus @default(CREATED)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Credential {
@@ -105,5 +197,8 @@ model Credential {
 
   createdAt DateTime @default(now())
 
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@unique([userId, name])
+  @@index([userId])
 }

@@ -6,6 +6,10 @@ import {
   signToken,
   setSessionCookie,
 } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { grantCredits } from "@/lib/credits";
+import { DEMO_USER_EMAIL } from "@/lib/demo";
+import { CreditTransactionType } from "@prisma/client";
 
 const registerSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters"),
@@ -15,17 +19,36 @@ const registerSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip") ||
+      "unknown";
+    const rate = checkRateLimit(`register:${ip}`, 5, 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many registration attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } }
+      );
+    }
+
     const body = await request.json();
     const parsed = registerSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.errors[0].message },
+        { error: parsed.error.issues[0].message },
         { status: 400 }
       );
     }
 
     const { name, email, password } = parsed.data;
+
+    if (email.toLowerCase() === DEMO_USER_EMAIL) {
+      return NextResponse.json(
+        { error: "This email address is reserved" },
+        { status: 400 }
+      );
+    }
 
     // Check if user already exists
     const existingUser = await prisma.user.findUnique({ where: { email } });
@@ -38,13 +61,17 @@ export async function POST(request: NextRequest) {
 
     const hashedPassword = await hashPassword(password);
 
-    // Create user + initial credit balance in a transaction
+    // Create user + initial credit balance + ledger entry in a transaction
     const user = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
         data: { name, email, password: hashedPassword },
       });
-      await tx.userBalance.create({
-        data: { userId: newUser.id, credits: 250 },
+      await grantCredits({
+        userId: newUser.id,
+        amount: 250,
+        type: CreditTransactionType.SIGNUP_BONUS,
+        description: "Initial signup bonus",
+        tx,
       });
       return newUser;
     });

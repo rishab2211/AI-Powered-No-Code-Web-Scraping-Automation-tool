@@ -12,7 +12,7 @@ export const DeleteCredential = async (name: string) => {
         }
         const userId = session.userId;
 
-        const result = await prisma.credential.delete({
+        await prisma.credential.delete({
             where: {
                 userId_name: {
                     userId,
@@ -20,8 +20,6 @@ export const DeleteCredential = async (name: string) => {
                 }
             }
         })
-
-        console.log("RESULT OF DELETING : ", result)
 
         revalidatePath("/credentials")
     } catch (err: any) {
